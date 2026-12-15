@@ -28,9 +28,44 @@ export default function EventCard({ event, index, isPast, isAdmin, onRefresh }) 
   const [isAuthModalOpen, setAuthModalOpen] = useState(false);
   const [deletingId, setDeletingId] = useState(null);
   const [paymentEvent, setPaymentEvent] = useState(null);
+  const [freeEventModal, setFreeEventModal] = useState(null);
+  const [referralCode, setReferralCode] = useState("");
+  const [referralError, setReferralError] = useState("");
   const [paymentScreenshot, setPaymentScreenshot] = useState(null);
   const [registrationSuccessModal, setRegistrationSuccessModal] = useState(null);
   const [copied, setCopied] = useState(false);
+
+  const submitFreeRegistration = async (id, code = "") => {
+    dispatch(clearMessages());
+    setReferralError("");
+    const result = await dispatch(registerForEvent({ id, referralCode: code }));
+
+    if (registerForEvent.fulfilled.match(result)) {
+      toast.success(result.payload.message);
+      setFreeEventModal(null);
+      setReferralCode("");
+      if (user) {
+        dispatch(fetchRegistrations({ userId: user.id || user._id, role: user.role }));
+      }
+      if (onRefresh) onRefresh();
+
+      const groupLink = result.payload?.whatsappLink || event.whatsappLink || "";
+      const usedReferral = result.payload?.registration?.referralCode || "";
+      if (groupLink || usedReferral) {
+        setRegistrationSuccessModal({
+          title: event.title,
+          whatsappLink: groupLink,
+          referralCode: usedReferral,
+        });
+      }
+    } else {
+      const errMsg = result.payload || "Failed to register for event";
+      if (String(errMsg).toLowerCase().includes("referral")) {
+        setReferralError(errMsg);
+      }
+      toast.error(errMsg);
+    }
+  };
 
   const handleRegister = async (id) => {
     if (!user) {
@@ -38,47 +73,44 @@ export default function EventCard({ event, index, isPast, isAdmin, onRefresh }) 
       return;
     }
 
+    setReferralCode("");
+    setReferralError("");
+
     if ((event.fee || 0) > 0) {
       setPaymentEvent(event);
       return;
     }
 
-    dispatch(clearMessages());
-    const result = await dispatch(registerForEvent(id));
-
-    if (registerForEvent.fulfilled.match(result)) {
-      toast.success(result.payload.message);
-      if (user) {
-        dispatch(fetchRegistrations({ userId: user.id || user._id, role: user.role }));
-      }
-      if (onRefresh) onRefresh();
-
-      const groupLink = result.payload?.whatsappLink || event.whatsappLink || "";
-      if (groupLink) {
-        setRegistrationSuccessModal({
-          title: event.title,
-          whatsappLink: groupLink,
-        });
-      }
-    } else {
-      toast.error(result.payload || "Failed to register for event");
+    if (event.referralEnabled) {
+      setFreeEventModal(event);
+      return;
     }
+
+    await submitFreeRegistration(id, "");
   };
 
   const handlePaidRegister = async (e) => {
     e.preventDefault();
 
     dispatch(clearMessages());
-    
-    // 1. Create Razorpay order on backend
-    const orderResult = await dispatch(createRazorpayOrder(paymentEvent._id));
+    setReferralError("");
+    const trimmedReferral = paymentEvent?.referralEnabled ? referralCode.trim().toUpperCase() : "";
+
+    // 1. Validate referral (if entered) & create Razorpay order on backend
+    const orderResult = await dispatch(
+      createRazorpayOrder({ id: paymentEvent._id, referralCode: trimmedReferral })
+    );
     
     if (!createRazorpayOrder.fulfilled.match(orderResult)) {
-      toast.error(orderResult.payload || "Failed to initiate payment");
+      const errMsg = orderResult.payload || "Failed to initiate payment";
+      if (String(errMsg).toLowerCase().includes("referral")) {
+        setReferralError(errMsg);
+      }
+      toast.error(errMsg);
       return;
     }
 
-    const { order, razorpayKeyId } = orderResult.payload;
+    const { order, razorpayKeyId, referralCode: verifiedCode } = orderResult.payload;
 
     // 2. Configure Razorpay options
     const options = {
@@ -97,6 +129,7 @@ export default function EventCard({ event, index, isPast, isAdmin, onRefresh }) 
             razorpay_order_id: response.razorpay_order_id,
             razorpay_payment_id: response.razorpay_payment_id,
             razorpay_signature: response.razorpay_signature,
+            referralCode: verifiedCode || trimmedReferral,
           })
         );
 
@@ -104,16 +137,20 @@ export default function EventCard({ event, index, isPast, isAdmin, onRefresh }) 
           toast.success(verifyResult.payload.message || "Payment verified successfully!");
           const currentPaidEvent = paymentEvent;
           setPaymentEvent(null);
+          setReferralCode("");
+          setReferralError("");
           if (user) {
             dispatch(fetchRegistrations({ userId: user.id || user._id, role: user.role }));
           }
           if (onRefresh) onRefresh();
 
           const groupLink = verifyResult.payload?.whatsappLink || currentPaidEvent?.whatsappLink || event.whatsappLink || "";
-          if (groupLink) {
+          const usedReferral = verifyResult.payload?.registration?.referralCode || "";
+          if (groupLink || usedReferral) {
             setRegistrationSuccessModal({
               title: currentPaidEvent?.title || event.title,
               whatsappLink: groupLink,
+              referralCode: usedReferral,
             });
           }
         } else {
@@ -361,6 +398,27 @@ export default function EventCard({ event, index, isPast, isAdmin, onRefresh }) 
               </div>
             </div>
 
+            {paymentEvent.referralEnabled && (
+              <div className="mb-5">
+                <label className="text-gray-400 block text-xs font-mono mb-1.5">
+                  Volunteer Referral Code <span className="text-gray-500">(Optional)</span>
+                </label>
+                <input
+                  type="text"
+                  value={referralCode}
+                  onChange={(e) => {
+                    setReferralCode(e.target.value.toUpperCase());
+                    if (referralError) setReferralError("");
+                  }}
+                  placeholder="Enter referral code (e.g. RS42)"
+                  className="w-full px-4 py-2.5 rounded-xl bg-[#0F1A24]/80 border border-gray-700 focus:border-teal-400 focus:outline-none text-white font-mono text-sm uppercase tracking-wider"
+                />
+                {referralError && (
+                  <p className="text-red-400 text-xs font-mono mt-1.5">{referralError}</p>
+                )}
+              </div>
+            )}
+
             <div className="flex flex-col gap-3">
               <button
                 type="button"
@@ -372,7 +430,11 @@ export default function EventCard({ event, index, isPast, isAdmin, onRefresh }) 
               </button>
               <button
                 type="button"
-                onClick={() => setPaymentEvent(null)}
+                onClick={() => {
+                  setPaymentEvent(null);
+                  setReferralCode("");
+                  setReferralError("");
+                }}
                 className="w-full py-3 rounded-xl bg-gray-800/80 hover:bg-gray-700 text-gray-300 font-bold hover:text-white transition duration-300 cursor-pointer text-center text-sm font-mono"
               >
                 Cancel
@@ -382,6 +444,62 @@ export default function EventCard({ event, index, isPast, isAdmin, onRefresh }) 
             <div className="mt-6 flex items-center justify-center gap-2 text-gray-500 text-[10px] font-mono">
               <span className="w-2 h-2 rounded-full bg-green-500 animate-pulse"></span>
               <span>Powered by Razorpay Secure Payments</span>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Free Event Registration Modal (only when referral system is enabled) */}
+      {freeEventModal && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center px-4 animate-fade-in">
+          <div className="w-full max-w-md bg-[#162330]/90 border border-teal-500/30 rounded-3xl p-8 shadow-2xl relative overflow-hidden backdrop-blur-xl">
+            <h3 className="text-2xl font-bold mb-1 text-white">Event Registration</h3>
+            <p className="text-teal-400 font-mono text-xs uppercase tracking-wider mb-6">&gt; Free Event Confirmation</p>
+
+            <div className="bg-[#0F1A24]/60 border border-gray-800 rounded-2xl p-5 mb-5 text-sm text-gray-300">
+              <span className="text-gray-500 block text-xs font-mono mb-1">Event Name</span>
+              <span className="text-white font-semibold text-lg">{freeEventModal.title}</span>
+            </div>
+
+            <div className="mb-5">
+              <label className="text-gray-400 block text-xs font-mono mb-1.5">
+                Volunteer Referral Code <span className="text-gray-500">(Optional)</span>
+              </label>
+              <input
+                type="text"
+                value={referralCode}
+                onChange={(e) => {
+                  setReferralCode(e.target.value.toUpperCase());
+                  if (referralError) setReferralError("");
+                }}
+                placeholder="Enter referral code (e.g. RS42)"
+                className="w-full px-4 py-2.5 rounded-xl bg-[#0F1A24]/80 border border-gray-700 focus:border-teal-400 focus:outline-none text-white font-mono text-sm uppercase tracking-wider"
+              />
+              {referralError && (
+                <p className="text-red-400 text-xs font-mono mt-1.5">{referralError}</p>
+              )}
+            </div>
+
+            <div className="flex flex-col gap-3">
+              <button
+                type="button"
+                disabled={loading}
+                onClick={() => submitFreeRegistration(freeEventModal._id, referralCode.trim().toUpperCase())}
+                className="w-full py-4 bg-gradient-to-r from-teal-500 to-cyan-500 text-black font-extrabold font-mono uppercase tracking-wider rounded-xl hover:shadow-[0_0_20px_rgba(20,184,166,0.4)] disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer transition-all duration-300 text-center"
+              >
+                {loading ? "Registering..." : "Confirm Registration"}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setFreeEventModal(null);
+                  setReferralCode("");
+                  setReferralError("");
+                }}
+                className="w-full py-3 rounded-xl bg-gray-800/80 hover:bg-gray-700 text-gray-300 font-bold hover:text-white transition duration-300 cursor-pointer text-center text-sm font-mono"
+              >
+                Cancel
+              </button>
             </div>
           </div>
         </div>
@@ -422,6 +540,14 @@ export default function EventCard({ event, index, isPast, isAdmin, onRefresh }) 
               <p className="text-gray-300 text-sm max-w-md mx-auto leading-relaxed">
                 You have successfully registered for <strong className="text-teal-300">{registrationSuccessModal.title}</strong>.
               </p>
+              {registrationSuccessModal.referralCode && (
+                <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-xl bg-teal-500/10 border border-teal-500/30 text-xs font-mono text-teal-300">
+                  <span className="text-gray-400">Volunteer Referral Code:</span>
+                  <span className="font-bold tracking-wider text-teal-300">
+                    {registrationSuccessModal.referralCode}
+                  </span>
+                </div>
+              )}
             </div>
 
             {/* WhatsApp Card */}

@@ -7,6 +7,7 @@ import FadeInSection from "../FadeInsection";
 import EmojiPicker from "emoji-picker-react";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { faFaceSmile } from "@fortawesome/free-regular-svg-icons";
+import EventVolunteerManager from "./EventVolunteerManager";
 
 // Helper to extract local date (YYYY-MM-DD) and time (HH:mm) from ISO string or Date
 const parseDateTime = (isoString) => {
@@ -47,7 +48,9 @@ export default function AddEventPage() {
     upiId: "",
     whatsappLink: "",
     bannerImage: "",
+    referralEnabled: false,
   });
+  const [volunteers, setVolunteers] = useState([]);
   const [showEmojiPicker, setShowEmojiPicker] = useState({ title: false, description: false });
 
   useEffect(() => {
@@ -74,8 +77,28 @@ export default function AddEventPage() {
             fee: event.fee || "",
             upiId: event.upiId || "",
             whatsappLink: event.whatsappLink || "",
-            bannerImage: event.bannerImage || ""
+            bannerImage: event.bannerImage || "",
+            referralEnabled: Boolean(event.referralEnabled),
           });
+
+          try {
+            const volRes = await axios.get(
+              `${import.meta.env.VITE_API_URL}/api/events/${eventId}/volunteers`,
+              { withCredentials: true }
+            );
+            const normalized = (volRes.data?.volunteers || []).map((v) => ({
+              _id: v._id,
+              volunteerId: v.volunteerId?._id || v.volunteerId,
+              volunteerName: v.volunteerId?.name || v.volunteerName,
+              volunteerEmail: v.volunteerId?.email || v.volunteerEmail,
+              volunteerRollNo: v.volunteerId?.rollno || v.volunteerRollNo || "",
+              userType: v.volunteerId?.userType || "member",
+              referralCode: v.referralCode,
+            }));
+            setVolunteers(normalized);
+          } catch {
+            // Ignore volunteer load failure if none assigned
+          }
         } catch {
           toast.error("Failed to load event details");
         }
@@ -123,6 +146,29 @@ export default function AddEventPage() {
       form.append("fee", formData.fee || 0);
       form.append("upiId", formData.upiId || "");
       form.append("whatsappLink", formData.whatsappLink ? formData.whatsappLink.trim() : "");
+      form.append("referralEnabled", formData.referralEnabled ? "true" : "false");
+      if (formData.referralEnabled) {
+        const codes = volunteers.map((v) => String(v.referralCode || "").trim().toUpperCase());
+        if (codes.some((c) => !c)) {
+          toast.error("All assigned volunteers must have a referral code");
+          setLoading(false);
+          return;
+        }
+        if (new Set(codes).size !== codes.length) {
+          toast.error("Duplicate referral codes are not allowed within the same event");
+          setLoading(false);
+          return;
+        }
+        form.append(
+          "volunteers",
+          JSON.stringify(
+            volunteers.map((v) => ({
+              volunteerId: v.volunteerId,
+              referralCode: v.referralCode,
+            }))
+          )
+        );
+      }
       if (formData.bannerImage) {
         form.append("bannerImage", formData.bannerImage);
       }
@@ -323,6 +369,37 @@ export default function AddEventPage() {
             <p className="text-[11px] text-gray-400 mt-1 font-mono">
               Students will see a direct "Join WhatsApp Group" button after registering for this event.
             </p>
+          </div>
+
+          {/* Volunteer Referral System Toggle & Manager */}
+          <div className="space-y-4 pt-2 border-t border-gray-700/70">
+            <label className="flex items-center justify-between gap-4 p-3.5 rounded-xl bg-[#0F1A24] border border-gray-600 cursor-pointer hover:border-teal-400/60 transition">
+              <div>
+                <span className="block text-sm font-semibold text-gray-200">
+                  Enable Volunteer Referral System
+                </span>
+                <span className="block text-[11px] text-gray-400 font-mono">
+                  Assign event-specific volunteers and track student referrals with unique codes
+                </span>
+              </div>
+              <input
+                type="checkbox"
+                checked={Boolean(formData.referralEnabled)}
+                onChange={(e) =>
+                  setFormData((prev) => ({ ...prev, referralEnabled: e.target.checked }))
+                }
+                className="w-5 h-5 accent-teal-400 cursor-pointer"
+              />
+            </label>
+
+            {formData.referralEnabled && (
+              <EventVolunteerManager
+                eventId={eventId}
+                volunteers={volunteers}
+                setVolunteers={setVolunteers}
+                immediate={false}
+              />
+            )}
           </div>
 
           {/* Banner Image */}
