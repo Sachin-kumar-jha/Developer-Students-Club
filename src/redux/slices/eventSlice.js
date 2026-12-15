@@ -21,10 +21,12 @@ export const fetchEvents = createAsyncThunk("events/fetchEvents", async (_, { re
 
 export const registerForEvent = createAsyncThunk(
   "events/registerForEvent",
-  async (id, { rejectWithValue }) => {
+  async (arg, { rejectWithValue }) => {
     try {
+      const id = typeof arg === "string" ? arg : arg?.id;
+      const referralCode = typeof arg === "object" ? arg?.referralCode || "" : "";
       const response = await axios.post(`${import.meta.env.VITE_API_URL}/api/registration/register/${id}`,
-        {}, {
+        { referralCode }, {
         withCredentials: true,
       });
       return response.data;
@@ -60,11 +62,13 @@ export const registerForPaidEvent = createAsyncThunk(
 
 export const createRazorpayOrder = createAsyncThunk(
   "events/createRazorpayOrder",
-  async (id, { rejectWithValue }) => {
+  async (arg, { rejectWithValue }) => {
     try {
+      const id = typeof arg === "string" ? arg : arg?.id;
+      const referralCode = typeof arg === "object" ? arg?.referralCode || "" : "";
       const response = await axios.post(
         `${import.meta.env.VITE_API_URL}/api/registration/create-order/${id}`,
-        {},
+        { referralCode },
         { withCredentials: true }
       );
       return response.data; // contains order and razorpayKeyId
@@ -78,11 +82,11 @@ export const createRazorpayOrder = createAsyncThunk(
 
 export const verifyRazorpayPayment = createAsyncThunk(
   "events/verifyRazorpayPayment",
-  async ({ id, razorpay_order_id, razorpay_payment_id, razorpay_signature }, { rejectWithValue }) => {
+  async ({ id, razorpay_order_id, razorpay_payment_id, razorpay_signature, referralCode }, { rejectWithValue }) => {
     try {
       const response = await axios.post(
         `${import.meta.env.VITE_API_URL}/api/registration/verify-payment/${id}`,
-        { razorpay_order_id, razorpay_payment_id, razorpay_signature },
+        { razorpay_order_id, razorpay_payment_id, razorpay_signature, referralCode: referralCode || "" },
         { withCredentials: true }
       );
       return response.data; // contains registration details and success message

@@ -7,7 +7,7 @@ import { setUser } from "../redux/slices/authSlice";
 import { Link, useParams } from "react-router-dom";
 import { toast } from "react-toastify";
 import { motion, AnimatePresence } from "framer-motion";
-import { User, Mail, Shield, Calendar, Users, Code2, GraduationCap, UserPlus, Link2, QrCode, ScanLine, CheckCircle, XCircle, Download, Clock, MessageCircle, ExternalLink, Award } from "lucide-react";
+import { User, Mail, Shield, Calendar, Users, Code2, GraduationCap, UserPlus, Link2, QrCode, ScanLine, CheckCircle, XCircle, Download, Clock, MessageCircle, ExternalLink, Award, Trophy, RefreshCw, Settings } from "lucide-react";
 import axios from "axios";
 import QRCode from "qrcode";
 import { Html5Qrcode } from "html5-qrcode";
@@ -15,6 +15,7 @@ import { jsPDF } from "jspdf";
 import ManagePositions from "../components/Admin/ManagePositions";
 import ManageCertificates from "../components/Admin/ManageCertificates";
 import MyCertificates from "../components/Student/MyCertificates";
+import EventVolunteerManager from "../components/Event/EventVolunteerManager";
 
 export default function ProfilePage() {
   const dispatch = useDispatch();
@@ -63,6 +64,14 @@ export default function ProfilePage() {
   const [scanResult, setScanResult] = useState(null);
   const scannerRef = useRef(null);
   const html5QrCodeRef = useRef(null);
+
+  // Event Registrations filter & Volunteer Performance leaderboard state (Admin)
+  const [selectedRegistrationEventId, setSelectedRegistrationEventId] = useState("all");
+  const [leaderboardEventId, setLeaderboardEventId] = useState("");
+  const [leaderboardData, setLeaderboardData] = useState({ referralEnabled: false, leaderboard: [] });
+  const [loadingLeaderboard, setLoadingLeaderboard] = useState(false);
+  const [showManageVolunteersModal, setShowManageVolunteersModal] = useState(false);
+  const [modalVolunteers, setModalVolunteers] = useState([]);
 
   const fetchProfile = async () => {
     setLoadingProfile(true);
@@ -319,13 +328,46 @@ export default function ProfilePage() {
     }
   }, [user?.id]);
 
-  // Fetch events for admin attendance dropdown
+  // Fetch events for admin registrations & attendance dropdowns
   useEffect(() => {
-    if (user?.role === "admin" && activeTab === "attendance") {
+    if (user?.role === "admin" && (activeTab === "attendance" || activeTab === "registrations")) {
       dispatch(fetchEvents());
+    }
+    if (user?.role === "admin" && activeTab === "attendance") {
       dispatch(fetchAttendance({ type: attendanceFilter, date: attendanceDateFilter }));
     }
   }, [user, activeTab, attendanceFilter, attendanceDateFilter, dispatch]);
+
+  const effectiveLeaderboardEventId =
+    (attendanceType === "event" && selectedEventId) ? selectedEventId : leaderboardEventId;
+
+  const fetchEventLeaderboard = useCallback(async (evtId) => {
+    if (!evtId) {
+      setLeaderboardData({ referralEnabled: false, leaderboard: [] });
+      return;
+    }
+    setLoadingLeaderboard(true);
+    try {
+      const res = await axios.get(
+        `${import.meta.env.VITE_API_URL}/api/events/${evtId}/leaderboard`,
+        { withCredentials: true }
+      );
+      setLeaderboardData({
+        referralEnabled: Boolean(res.data?.referralEnabled),
+        leaderboard: res.data?.leaderboard || [],
+      });
+    } catch {
+      setLeaderboardData({ referralEnabled: false, leaderboard: [] });
+    } finally {
+      setLoadingLeaderboard(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (user?.role === "admin" && activeTab === "attendance" && effectiveLeaderboardEventId) {
+      fetchEventLeaderboard(effectiveLeaderboardEventId);
+    }
+  }, [user, activeTab, effectiveLeaderboardEventId, fetchEventLeaderboard]);
 
   // Fetch user's own attendance
   useEffect(() => {
@@ -950,23 +992,50 @@ export default function ProfilePage() {
         )}
 
         {/* Registrations Section */}
-        {activeTab === "registrations" && (
+        {activeTab === "registrations" && (() => {
+          const filteredRegistrations =
+            user.role === "admin" && selectedRegistrationEventId !== "all"
+              ? registrations.filter(
+                  (r) => String(r.eventId?._id || r.eventId) === String(selectedRegistrationEventId)
+                )
+              : registrations;
+
+          return (
           <motion.div
             initial={{ opacity: 0, y: 20 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.6, delay: 0.4 }}
           >
-            <div className="flex items-center justify-between mb-6">
+            <div className="flex flex-wrap items-center justify-between gap-4 mb-6">
               <h2 className="text-3xl font-black text-white flex items-center gap-3">
                 <Code2 className="w-8 h-8 text-teal-400" />
                 {user.role === "admin" ? "ALL REGISTRATIONS" : "YOUR EVENTS"}
               </h2>
-              {!loading && registrations.length > 0 && (
-                <div className="px-4 py-2 bg-teal-500/20 border border-teal-500/30 rounded-lg">
-                  <span className="text-teal-400 font-bold font-mono">{registrations.length}</span>
-                  <span className="text-gray-400 ml-2 text-sm">Total</span>
-                </div>
-              )}
+              <div className="flex flex-wrap items-center gap-3">
+                {user.role === "admin" && (
+                  <div className="flex items-center gap-2">
+                    <label className="text-gray-400 text-xs font-mono uppercase">Event:</label>
+                    <select
+                      value={selectedRegistrationEventId}
+                      onChange={(e) => setSelectedRegistrationEventId(e.target.value)}
+                      className="px-3 py-2 bg-[#0F1A24] border border-teal-500/30 rounded-lg text-white text-xs font-mono focus:outline-none focus:border-teal-400 max-w-xs"
+                    >
+                      <option value="all">All Events</option>
+                      {events.map((evt) => (
+                        <option key={evt._id} value={evt._id}>
+                          {evt.title}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+                {!loading && filteredRegistrations.length > 0 && (
+                  <div className="px-4 py-2 bg-teal-500/20 border border-teal-500/30 rounded-lg">
+                    <span className="text-teal-400 font-bold font-mono">{filteredRegistrations.length}</span>
+                    <span className="text-gray-400 ml-2 text-sm">Total</span>
+                  </div>
+                )}
+              </div>
             </div>
 
             {loading ? (
@@ -978,9 +1047,134 @@ export default function ProfilePage() {
                 <div className="w-16 h-16 border-4 border-teal-400 border-t-transparent rounded-full animate-spin mx-auto mb-4"></div>
                 <p className="text-gray-400 font-mono">Loading registrations...</p>
               </motion.div>
-            ) : registrations.length > 0 ? (
+            ) : filteredRegistrations.length > 0 ? (
+              user.role === "admin" ? (
+                <div className="bg-gradient-to-br from-[#0F1A24]/90 to-black/90 backdrop-blur-md rounded-2xl border border-teal-500/30 shadow-2xl overflow-hidden">
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse text-sm">
+                      <thead>
+                        <tr className="bg-[#0F1A24] border-b border-teal-500/20 text-xs font-mono uppercase text-gray-400">
+                          <th className="py-3.5 px-4">Student</th>
+                          <th className="py-3.5 px-4">Academic Info</th>
+                          <th className="py-3.5 px-4">Event</th>
+                          <th className="py-3.5 px-4">Payment</th>
+                          <th className="py-3.5 px-4">Volunteer Referral Code</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-teal-500/10">
+                        {filteredRegistrations.map((r) => (
+                          <tr key={r._id} className="hover:bg-teal-500/[0.03] transition align-top">
+                            <td className="py-4 px-4">
+                              <p className="text-white font-bold">{r.userId?.name}</p>
+                              <p className="text-gray-400 text-xs flex items-center gap-1 mt-0.5">
+                                <Mail className="w-3 h-3" />
+                                {r.userId?.email}
+                              </p>
+                            </td>
+                            <td className="py-4 px-4">
+                              <div className="flex flex-wrap gap-1.5">
+                                <span className="px-2.5 py-0.5 bg-cyan-500/20 border border-cyan-500/30 rounded-full text-cyan-400 text-xs font-mono">
+                                  Roll: {r.userId?.rollno}
+                                </span>
+                                <span className="px-2.5 py-0.5 bg-purple-500/20 border border-purple-500/30 rounded-full text-purple-400 text-xs font-mono">
+                                  {r.userId?.branch}
+                                </span>
+                                <span className="px-2.5 py-0.5 bg-blue-500/20 border border-blue-500/30 rounded-full text-blue-400 text-xs font-mono">
+                                  Year {r.userId?.year}
+                                </span>
+                              </div>
+                            </td>
+                            <td className="py-4 px-4">
+                              <p className="text-teal-400 font-bold">{r.eventId?.title}</p>
+                              <div className="flex items-center gap-1.5 text-gray-400 text-xs mt-1">
+                                <Calendar className="w-3.5 h-3.5" />
+                                <span>
+                                  {new Date(r.eventId?.startDate).toLocaleDateString("en-US", {
+                                    month: "short",
+                                    day: "numeric",
+                                    year: "numeric",
+                                  })}
+                                </span>
+                                <span className="text-teal-400">→</span>
+                                <span>
+                                  {new Date(r.eventId?.endDate).toLocaleDateString("en-US", {
+                                    month: "short",
+                                    day: "numeric",
+                                    year: "numeric",
+                                  })}
+                                </span>
+                              </div>
+                            </td>
+                            <td className="py-4 px-4">
+                              <p className="text-gray-300 text-xs font-mono">
+                                Rs. {r.amount || r.eventId?.fee || 0} •{" "}
+                                <span
+                                  className={`font-semibold capitalize ${
+                                    r.paymentStatus === "approved"
+                                      ? "text-green-400"
+                                      : r.paymentStatus === "pending"
+                                      ? "text-yellow-400"
+                                      : r.paymentStatus === "rejected"
+                                      ? "text-red-400"
+                                      : "text-gray-400"
+                                  }`}
+                                >
+                                  {r.paymentStatus || "free"}
+                                </span>
+                              </p>
+                              {r.razorpayPaymentId && (
+                                <div className="mt-1.5 text-[10px] font-mono text-gray-400 bg-teal-950/15 border border-teal-500/20 rounded p-1.5">
+                                  <div>Order: <span className="text-gray-300">{r.razorpayOrderId}</span></div>
+                                  <div>Pay: <span className="text-gray-300">{r.razorpayPaymentId}</span></div>
+                                </div>
+                              )}
+                              {r.paymentScreenshot && (
+                                <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                                  <a
+                                    href={r.paymentScreenshot}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="px-2.5 py-1 bg-yellow-500/20 border border-yellow-500/30 rounded text-yellow-300 text-xs font-mono"
+                                  >
+                                    View Screenshot
+                                  </a>
+                                  {r.paymentStatus === "pending" && (
+                                    <>
+                                      <button
+                                        onClick={() => handlePaymentStatus(r._id, "approved")}
+                                        className="px-2.5 py-1 bg-green-600 hover:bg-green-500 rounded text-xs cursor-pointer text-white font-semibold"
+                                      >
+                                        Approve
+                                      </button>
+                                      <button
+                                        onClick={() => handlePaymentStatus(r._id, "rejected")}
+                                        className="px-2.5 py-1 bg-red-600 hover:bg-red-500 rounded text-xs cursor-pointer text-white font-semibold"
+                                      >
+                                        Reject
+                                      </button>
+                                    </>
+                                  )}
+                                </div>
+                              )}
+                            </td>
+                            <td className="py-4 px-4 whitespace-nowrap">
+                              {r.referralCode ? (
+                                <span className="px-2.5 py-1 rounded-lg bg-teal-500/15 border border-teal-500/35 text-teal-300 font-mono text-xs font-bold tracking-wider">
+                                  {r.referralCode}
+                                </span>
+                              ) : (
+                                <span className="text-gray-500 font-mono text-xs">N/A</span>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              ) : (
               <div className="space-y-4">
-                {registrations.map((r, index) => (
+                {filteredRegistrations.map((r, index) => (
                   <motion.div
                     key={r._id}
                     initial={{ opacity: 0, x: -20 }}
@@ -993,67 +1187,6 @@ export default function ProfilePage() {
                     <div className="absolute inset-0 bg-gradient-to-r from-teal-500/5 to-cyan-500/5 opacity-0 group-hover:opacity-100 transition-opacity"></div>
 
                     <div className="relative z-10 flex flex-col lg:flex-row gap-6">
-                      {/* User Info - Admin Only */}
-                      {user.role === "admin" && (
-                        <div className="flex-1">
-                          <div className="flex items-start gap-3 mb-3">
-                            <div className="w-10 h-10 bg-teal-500/20 rounded-lg flex items-center justify-center flex-shrink-0">
-                              <User className="w-5 h-5 text-teal-400" />
-                            </div>
-                            <div>
-                              <p className="text-white font-bold text-lg">{r.userId?.name}</p>
-                              <p className="text-gray-400 text-sm flex items-center gap-1">
-                                <Mail className="w-3 h-3" />
-                                {r.userId?.email}
-                              </p>
-                            </div>
-                          </div>
-                          <div className="flex flex-wrap gap-2 mt-2">
-                            <span className="px-3 py-1 bg-cyan-500/20 border border-cyan-500/30 rounded-full text-cyan-400 text-xs font-mono flex items-center gap-1">
-                              <GraduationCap className="w-3 h-3" />
-                              Roll: {r.userId?.rollno}
-                            </span>
-                            <span className="px-3 py-1 bg-purple-500/20 border border-purple-500/30 rounded-full text-purple-400 text-xs font-mono">
-                              {r.userId?.branch}
-                            </span>
-                            <span className="px-3 py-1 bg-blue-500/20 border border-blue-500/30 rounded-full text-blue-400 text-xs font-mono">
-                              Year {r.userId?.year}
-                            </span>
-                            <span className="px-3 py-1 bg-teal-500/20 border border-teal-500/30 rounded-full text-teal-300 text-xs font-mono">
-                              Payment: {r.paymentStatus || "free"}
-                            </span>
-                          </div>
-                          {r.paymentScreenshot && (
-                            <div className="mt-3 flex flex-wrap items-center gap-2">
-                              <a
-                                href={r.paymentScreenshot}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="px-3 py-1 bg-yellow-500/20 border border-yellow-500/30 rounded text-yellow-300 text-xs font-mono"
-                              >
-                                View Screenshot
-                              </a>
-                              {r.paymentStatus === "pending" && (
-                                <>
-                                  <button
-                                    onClick={() => handlePaymentStatus(r._id, "approved")}
-                                    className="px-3 py-1 bg-green-600 hover:bg-green-500 rounded text-xs cursor-pointer text-white font-semibold"
-                                  >
-                                    Approve
-                                  </button>
-                                  <button
-                                    onClick={() => handlePaymentStatus(r._id, "rejected")}
-                                    className="px-3 py-1 bg-red-600 hover:bg-red-500 rounded text-xs cursor-pointer text-white font-semibold"
-                                  >
-                                    Reject
-                                  </button>
-                                </>
-                              )}
-                            </div>
-                          )}
-                        </div>
-                      )}
-
                       {/* Event Info */}
                       <div className="flex-1">
                         <div className="flex items-start gap-3">
@@ -1067,6 +1200,11 @@ export default function ProfilePage() {
                                 r.paymentStatus === 'approved' ? 'text-green-400' : r.paymentStatus === 'pending' ? 'text-yellow-400' : r.paymentStatus === 'rejected' ? 'text-red-400' : 'text-gray-400'
                               }`}>{r.paymentStatus || "free"}</span>
                             </p>
+                            {r.referralCode && (
+                              <p className="text-xs font-mono text-teal-300 mb-2">
+                                Volunteer Referral Code: <span className="font-bold tracking-wider">{r.referralCode}</span>
+                              </p>
+                            )}
                             {r.razorpayPaymentId && (
                               <div className="mt-2 mb-3 flex flex-col gap-1 text-[10px] font-mono text-gray-400 bg-teal-950/15 border border-teal-500/20 rounded-lg p-2.5 max-w-xs">
                                 <div>Order: <span className="text-gray-300 font-semibold">{r.razorpayOrderId}</span></div>
@@ -1132,6 +1270,7 @@ export default function ProfilePage() {
                   </motion.div>
                 ))}
               </div>
+              )
             ) : (
               <motion.div
                 initial={{ opacity: 0, scale: 0.95 }}
@@ -1143,7 +1282,7 @@ export default function ProfilePage() {
                 </div>
                 <p className="text-gray-400 text-lg font-mono">
                   {user.role === "admin" 
-                    ? "No registrations found in the system." 
+                    ? "No registrations found for the selected filter." 
                     : "You haven't registered for any events yet."}
                 </p>
                 <p className="text-gray-600 text-sm mt-2">
@@ -1152,7 +1291,8 @@ export default function ProfilePage() {
               </motion.div>
             )}
           </motion.div>
-        )}
+          );
+        })()}
 
         {/* Manage Team Section */}
         {activeTab === "team" && user.role === "admin" && (
@@ -1375,8 +1515,10 @@ export default function ProfilePage() {
               </AnimatePresence>
             </div>
 
-            {/* Attendance History */}
-            <div className="bg-gradient-to-br from-[#0F1A24]/90 to-black/90 backdrop-blur-md rounded-2xl p-8 border-2 border-teal-500/30 shadow-2xl">
+            {/* Attendance History & Volunteer Performance Side-by-Side */}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+              {/* Normal Attendance Records (Unchanged) */}
+              <div className="lg:col-span-6 bg-gradient-to-br from-[#0F1A24]/90 to-black/90 backdrop-blur-md rounded-2xl p-6 sm:p-8 border-2 border-teal-500/30 shadow-2xl">
               <h2 className="text-2xl font-bold text-teal-400 flex items-center gap-2 mb-6">
                 <Clock className="w-6 h-6" />
                 Attendance Records
@@ -1497,6 +1639,147 @@ export default function ProfilePage() {
                   <p className="text-gray-400 font-mono">No attendance records found for this date.</p>
                 </div>
               )}
+              </div>
+
+              {/* Volunteer Performance Section (Beside Normal Attendance) */}
+              <div className="lg:col-span-6 bg-gradient-to-br from-[#0F1A24]/90 to-black/90 backdrop-blur-md rounded-2xl p-6 sm:p-8 border-2 border-teal-500/30 shadow-2xl">
+                <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
+                  <h2 className="text-2xl font-bold text-teal-400 flex items-center gap-2">
+                    <Trophy className="w-6 h-6" />
+                    Volunteer Performance
+                  </h2>
+                  <div className="flex items-center gap-2">
+                    {effectiveLeaderboardEventId && (
+                      <>
+                        {leaderboardData.referralEnabled && (
+                          <button
+                            type="button"
+                            onClick={() => setShowManageVolunteersModal(true)}
+                            className="px-3 py-1.5 bg-teal-500/10 hover:bg-teal-500/20 border border-teal-500/30 text-teal-300 rounded-lg text-xs font-mono font-bold transition flex items-center gap-1.5 cursor-pointer"
+                          >
+                            <Settings className="w-3.5 h-3.5" />
+                            Manage Volunteers
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => fetchEventLeaderboard(effectiveLeaderboardEventId)}
+                          className="p-2 bg-black/50 hover:bg-teal-500/15 border border-teal-500/30 text-teal-400 rounded-lg transition cursor-pointer"
+                          title="Refresh Leaderboard"
+                        >
+                          <RefreshCw className={`w-4 h-4 ${loadingLeaderboard ? "animate-spin" : ""}`} />
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+
+                {/* Event Selection synced with Attendance Event */}
+                <div className="flex flex-wrap items-center gap-3 mb-6">
+                  <label className="text-gray-400 text-sm font-mono">Event:</label>
+                  <select
+                    value={effectiveLeaderboardEventId}
+                    onChange={(e) => {
+                      const nextId = e.target.value;
+                      setLeaderboardEventId(nextId);
+                      if (attendanceType === "event") {
+                        setSelectedEventId(nextId);
+                      }
+                    }}
+                    className="flex-1 min-w-[180px] px-3 py-2 bg-black/60 border border-teal-500/30 rounded-lg text-white text-sm focus:outline-none focus:border-teal-400"
+                  >
+                    <option value="">Select Event</option>
+                    {events.map((evt) => (
+                      <option key={evt._id} value={evt._id}>
+                        {evt.title}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {!effectiveLeaderboardEventId ? (
+                  <div className="text-center py-12">
+                    <div className="w-16 h-16 bg-teal-500/10 rounded-full flex items-center justify-center mx-auto mb-4">
+                      <Trophy className="w-8 h-8 text-teal-400" />
+                    </div>
+                    <p className="text-gray-400 font-mono text-sm">
+                      Select an event to view volunteer referral performance.
+                    </p>
+                  </div>
+                ) : loadingLeaderboard ? (
+                  <div className="text-center py-12">
+                    <div className="w-10 h-10 border-4 border-teal-400 border-t-transparent rounded-full animate-spin mx-auto mb-3"></div>
+                    <p className="text-gray-400 font-mono text-sm">Loading volunteer leaderboard...</p>
+                  </div>
+                ) : !leaderboardData.referralEnabled ? (
+                  <div className="text-center py-12">
+                    <div className="w-16 h-16 bg-gray-800/60 rounded-full flex items-center justify-center mx-auto mb-4">
+                      <Trophy className="w-8 h-8 text-gray-500" />
+                    </div>
+                    <p className="text-gray-400 font-mono text-sm">
+                      Volunteer Referral System is disabled for this event.
+                    </p>
+                  </div>
+                ) : leaderboardData.leaderboard.length === 0 ? (
+                  <div className="text-center py-12">
+                    <div className="w-16 h-16 bg-teal-500/10 rounded-full flex items-center justify-center mx-auto mb-4">
+                      <Users className="w-8 h-8 text-teal-400" />
+                    </div>
+                    <p className="text-gray-400 font-mono text-sm">
+                      No volunteers assigned to this event yet.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto rounded-xl border border-teal-500/20">
+                    <table className="w-full text-left border-collapse text-xs sm:text-sm">
+                      <thead>
+                        <tr className="bg-black/60 border-b border-teal-500/20 text-[11px] font-mono uppercase text-gray-400">
+                          <th className="py-3 px-3">Rank</th>
+                          <th className="py-3 px-3">Volunteer Name</th>
+                          <th className="py-3 px-3">Volunteer ID</th>
+                          <th className="py-3 px-3">Referral Code</th>
+                          <th className="py-3 px-3 text-right">Total Students Referred</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-teal-500/10 bg-black/30">
+                        {leaderboardData.leaderboard.map((entry) => (
+                          <tr key={entry.assignmentId || entry.volunteerId} className="hover:bg-teal-500/[0.04] transition">
+                            <td className="py-3 px-3 font-mono font-bold">
+                              <span
+                                className={`inline-flex items-center justify-center px-2 py-0.5 rounded-full text-xs ${
+                                  entry.rank === 1
+                                    ? "bg-yellow-500/20 text-yellow-300 border border-yellow-500/40"
+                                    : entry.rank === 2
+                                    ? "bg-gray-400/20 text-gray-200 border border-gray-400/40"
+                                    : entry.rank === 3
+                                    ? "bg-amber-600/20 text-amber-300 border border-amber-600/40"
+                                    : "bg-teal-500/10 text-teal-300 border border-teal-500/20"
+                                }`}
+                              >
+                                #{entry.rank}
+                              </span>
+                            </td>
+                            <td className="py-3 px-3 text-white font-semibold">
+                              {entry.volunteerName}
+                            </td>
+                            <td className="py-3 px-3 text-gray-400 font-mono text-xs">
+                              {entry.volunteerRollNo || entry.volunteerId}
+                            </td>
+                            <td className="py-3 px-3">
+                              <span className="px-2 py-0.5 rounded bg-teal-500/15 border border-teal-500/35 text-teal-300 font-mono text-xs font-bold tracking-wider">
+                                {entry.referralCode}
+                              </span>
+                            </td>
+                            <td className="py-3 px-3 text-right font-mono font-extrabold text-teal-300">
+                              {entry.totalReferred}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
             </div>
           </motion.div>
         )}
@@ -1720,6 +2003,35 @@ export default function ProfilePage() {
                 </button>
               </div>
             </form>
+          </motion.div>
+        </div>
+      )}
+
+      {/* Manage Event Volunteers Modal (Admin post-creation management) */}
+      {showManageVolunteersModal && effectiveLeaderboardEventId && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 backdrop-blur-sm">
+          <motion.div
+            initial={{ opacity: 0, scale: 0.95 }}
+            animate={{ opacity: 1, scale: 1 }}
+            className="bg-[#0F1A24] border border-teal-500/30 rounded-2xl p-6 w-full max-w-2xl shadow-2xl relative max-h-[90vh] overflow-y-auto"
+          >
+            <div className="flex items-center justify-between mb-4">
+              <h3 className="text-xl font-bold text-teal-400">Manage Event Volunteers</h3>
+              <button
+                type="button"
+                onClick={() => setShowManageVolunteersModal(false)}
+                className="px-3 py-1 rounded bg-gray-800 hover:bg-gray-700 text-gray-300 text-xs font-mono cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
+            <EventVolunteerManager
+              eventId={effectiveLeaderboardEventId}
+              volunteers={modalVolunteers}
+              setVolunteers={setModalVolunteers}
+              immediate={true}
+              onVolunteersChanged={() => fetchEventLeaderboard(effectiveLeaderboardEventId)}
+            />
           </motion.div>
         </div>
       )}
