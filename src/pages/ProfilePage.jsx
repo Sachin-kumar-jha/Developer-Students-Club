@@ -7,7 +7,7 @@ import { setUser } from "../redux/slices/authSlice";
 import { Link, useParams } from "react-router-dom";
 import { toast } from "react-toastify";
 import { motion, AnimatePresence } from "framer-motion";
-import { User, Mail, Shield, Calendar, Users, Code2, GraduationCap, UserPlus, Link2, QrCode, ScanLine, CheckCircle, XCircle, Download, Clock, MessageCircle, ExternalLink, Award, Trophy, RefreshCw, Settings } from "lucide-react";
+import { User, Mail, Phone, Laptop, Shield, Calendar, Users, Code2, GraduationCap, UserPlus, Link2, QrCode, ScanLine, CheckCircle, XCircle, Download, Clock, MessageCircle, ExternalLink, Award, Trophy, RefreshCw, Settings } from "lucide-react";
 import axios from "axios";
 import QRCode from "qrcode";
 import { Html5Qrcode } from "html5-qrcode";
@@ -42,6 +42,7 @@ export default function ProfilePage() {
   const [profileForm, setProfileForm] = useState({
     name: "",
     email: "",
+    phone: "",
     rollno: "",
     branch: "",
     year: "",
@@ -67,6 +68,7 @@ export default function ProfilePage() {
 
   // Event Registrations filter & Volunteer Performance leaderboard state (Admin)
   const [selectedRegistrationEventId, setSelectedRegistrationEventId] = useState("all");
+  const [isSyncingPayments, setIsSyncingPayments] = useState(false);
   const [leaderboardEventId, setLeaderboardEventId] = useState("");
   const [leaderboardData, setLeaderboardData] = useState({ referralEnabled: false, leaderboard: [] });
   const [loadingLeaderboard, setLoadingLeaderboard] = useState(false);
@@ -93,6 +95,7 @@ export default function ProfilePage() {
     setProfileForm({
       name: profileData.name || "",
       email: profileData.email || "",
+      phone: profileData.phone || "",
       rollno: profileData.rollno || "",
       branch: profileData.branch || "",
       year: profileData.year || "",
@@ -113,10 +116,23 @@ export default function ProfilePage() {
 
   const handleSaveProfile = async (e) => {
     e.preventDefault();
+    const digitsOnly = String(profileForm.phone || "").replace(/\D/g, "");
+    const normalizedPhone =
+      digitsOnly.length === 12 && digitsOnly.startsWith("91")
+        ? digitsOnly.slice(2)
+        : digitsOnly.length === 11 && digitsOnly.startsWith("0")
+        ? digitsOnly.slice(1)
+        : digitsOnly;
+
+    if (normalizedPhone && !/^[6-9]\d{9}$/.test(normalizedPhone)) {
+      toast.error("Please enter a valid 10-digit Indian mobile number");
+      return;
+    }
+
     setIsSavingProfile(true);
 
     const payload = new FormData();
-    Object.entries(profileForm).forEach(([key, value]) => {
+    Object.entries({ ...profileForm, phone: normalizedPhone }).forEach(([key, value]) => {
       payload.append(key, value);
     });
 
@@ -142,6 +158,7 @@ export default function ProfilePage() {
         ...user,
         name: res.data.user.name,
         email: res.data.user.email,
+        phone: res.data.user.phone || "",
       }));
 
       setShowEditProfileModal(false);
@@ -310,6 +327,33 @@ export default function ProfilePage() {
       dispatch(fetchRegistrations({ userId, role: user.role }));
     } else {
       toast.error(result.payload || "Failed to update payment status");
+    }
+  };
+
+  const handleSyncRazorpayPayments = async () => {
+    if (isSyncingPayments) return;
+    setIsSyncingPayments(true);
+    try {
+      const body =
+        selectedRegistrationEventId && selectedRegistrationEventId !== "all"
+          ? { eventId: selectedRegistrationEventId }
+          : {};
+      const res = await axios.post(
+        `${import.meta.env.VITE_API_URL}/api/registration/reconcile-payments`,
+        body,
+        { withCredentials: true }
+      );
+      const count = res.data?.recoveredCount || 0;
+      if (count > 0) {
+        toast.success(`Recovered ${count} missing Razorpay registration(s)!`);
+      } else {
+        toast.info(res.data?.message || "All captured Razorpay payments are already synced.");
+      }
+      dispatch(fetchRegistrations({ userId, role: user.role }));
+    } catch (err) {
+      toast.error(err.response?.data?.message || "Failed to sync Razorpay payments");
+    } finally {
+      setIsSyncingPayments(false);
     }
   };
 
@@ -712,6 +756,23 @@ export default function ProfilePage() {
                   whileHover={{ x: 5 }}
                   className="flex items-center gap-4 p-4 bg-black/40 rounded-lg border border-teal-500/20"
                 >
+                  <div className="w-12 h-12 bg-emerald-500/20 rounded-lg flex items-center justify-center shrink-0">
+                    <Phone className="w-6 h-6 text-emerald-400" />
+                  </div>
+                  <div>
+                    <p className="text-gray-500 text-sm font-mono">Mobile Number</p>
+                    <p className="text-white font-semibold">
+                      {profileData?.phone || user.phone ? `+91 ${profileData?.phone || user.phone}` : (
+                        <span className="text-amber-400 text-sm font-mono">Not added yet</span>
+                      )}
+                    </p>
+                  </div>
+                </motion.div>
+
+                <motion.div
+                  whileHover={{ x: 5 }}
+                  className="flex items-center gap-4 p-4 bg-black/40 rounded-lg border border-teal-500/20"
+                >
                   <div className="w-12 h-12 bg-purple-500/20 rounded-lg flex items-center justify-center">
                     <Shield className="w-6 h-6 text-purple-400" />
                   </div>
@@ -864,10 +925,10 @@ export default function ProfilePage() {
 
               <div className="flex-1 text-center md:text-left">
                 <p className="text-gray-400 text-sm font-mono mb-3">
-                  Admin is QR code ko scan karke aapki attendance mark karega.
+                  An admin will scan this QR code to mark your attendance.
                 </p>
                 <p className="text-gray-500 text-xs font-mono">
-                  Ye QR code aapki unique ID se linked hai — kisi ke saath share mat karo.
+                  This QR code is linked to your unique ID — do not share it with anyone.
                 </p>
                 <div className="mt-4 px-4 py-2 bg-teal-500/10 border border-teal-500/20 rounded-lg inline-block">
                   <p className="text-teal-400 text-xs font-mono font-bold">
@@ -1000,34 +1061,52 @@ export default function ProfilePage() {
                 )
               : registrations;
 
+          const laptopYesCount = filteredRegistrations.filter((r) => r.hasLaptop === true).length;
+          const laptopNoCount = filteredRegistrations.filter((r) => r.hasLaptop === false).length;
+          const laptopUnansweredCount = filteredRegistrations.length - laptopYesCount - laptopNoCount;
+          const answeredTotal = laptopYesCount + laptopNoCount;
+          const laptopYesPct = answeredTotal > 0 ? Math.round((laptopYesCount / answeredTotal) * 100) : 0;
+          const laptopNoPct = answeredTotal > 0 ? Math.round((laptopNoCount / answeredTotal) * 100) : 0;
+
           return (
           <motion.div
             initial={{ opacity: 0, y: 20 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.6, delay: 0.4 }}
           >
-            <div className="flex flex-wrap items-center justify-between gap-4 mb-6">
-              <h2 className="text-3xl font-black text-white flex items-center gap-3">
-                <Code2 className="w-8 h-8 text-teal-400" />
+            <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-4 mb-6">
+              <h2 className="text-2xl sm:text-3xl font-black text-white flex items-center gap-3">
+                <Code2 className="w-7 h-7 sm:w-8 sm:h-8 text-teal-400 shrink-0" />
                 {user.role === "admin" ? "ALL REGISTRATIONS" : "YOUR EVENTS"}
               </h2>
               <div className="flex flex-wrap items-center gap-3">
                 {user.role === "admin" && (
-                  <div className="flex items-center gap-2">
-                    <label className="text-gray-400 text-xs font-mono uppercase">Event:</label>
-                    <select
-                      value={selectedRegistrationEventId}
-                      onChange={(e) => setSelectedRegistrationEventId(e.target.value)}
-                      className="px-3 py-2 bg-[#0F1A24] border border-teal-500/30 rounded-lg text-white text-xs font-mono focus:outline-none focus:border-teal-400 max-w-xs"
+                  <>
+                    <div className="flex items-center gap-2 w-full sm:w-auto">
+                      <label className="text-gray-400 text-xs font-mono uppercase shrink-0">Event:</label>
+                      <select
+                        value={selectedRegistrationEventId}
+                        onChange={(e) => setSelectedRegistrationEventId(e.target.value)}
+                        className="flex-1 sm:flex-none px-3 py-2 bg-[#0F1A24] border border-teal-500/30 rounded-lg text-white text-xs font-mono focus:outline-none focus:border-teal-400 max-w-xs"
+                      >
+                        <option value="all">All Events</option>
+                        {events.map((evt) => (
+                          <option key={evt._id} value={evt._id}>
+                            {evt.title}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleSyncRazorpayPayments}
+                      disabled={isSyncingPayments}
+                      className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-300 text-xs font-mono font-bold transition disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer"
                     >
-                      <option value="all">All Events</option>
-                      {events.map((evt) => (
-                        <option key={evt._id} value={evt._id}>
-                          {evt.title}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
+                      <RefreshCw className={`w-3.5 h-3.5 ${isSyncingPayments ? "animate-spin" : ""}`} />
+                      <span>{isSyncingPayments ? "Syncing..." : "Sync Razorpay Payments"}</span>
+                    </button>
+                  </>
                 )}
                 {!loading && filteredRegistrations.length > 0 && (
                   <div className="px-4 py-2 bg-teal-500/20 border border-teal-500/30 rounded-lg">
@@ -1037,6 +1116,53 @@ export default function ProfilePage() {
                 )}
               </div>
             </div>
+
+            {user.role === "admin" && !loading && filteredRegistrations.length > 0 && (
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-5">
+                <div className="flex items-center justify-between p-4 rounded-xl bg-emerald-500/10 border border-emerald-500/30">
+                  <div className="flex items-center gap-3">
+                    <div className="w-10 h-10 rounded-lg bg-emerald-500/20 flex items-center justify-center">
+                      <Laptop className="w-5 h-5 text-emerald-400" />
+                    </div>
+                    <div>
+                      <p className="text-xs font-mono uppercase text-emerald-300/80">Have Laptop (Yes)</p>
+                      <p className="text-xl font-black text-emerald-300">{laptopYesCount}</p>
+                    </div>
+                  </div>
+                  <span className="text-xs font-mono font-bold text-emerald-400 bg-emerald-500/15 px-2.5 py-1 rounded-full">
+                    {laptopYesPct}%
+                  </span>
+                </div>
+                <div className="flex items-center justify-between p-4 rounded-xl bg-amber-500/10 border border-amber-500/30">
+                  <div className="flex items-center gap-3">
+                    <div className="w-10 h-10 rounded-lg bg-amber-500/20 flex items-center justify-center">
+                      <Laptop className="w-5 h-5 text-amber-400" />
+                    </div>
+                    <div>
+                      <p className="text-xs font-mono uppercase text-amber-300/80">No Laptop (No)</p>
+                      <p className="text-xl font-black text-amber-300">{laptopNoCount}</p>
+                    </div>
+                  </div>
+                  <span className="text-xs font-mono font-bold text-amber-400 bg-amber-500/15 px-2.5 py-1 rounded-full">
+                    {laptopNoPct}%
+                  </span>
+                </div>
+                <div className="flex items-center justify-between p-4 rounded-xl bg-gray-800/40 border border-gray-600/30">
+                  <div className="flex items-center gap-3">
+                    <div className="w-10 h-10 rounded-lg bg-gray-700/40 flex items-center justify-center">
+                      <Clock className="w-5 h-5 text-gray-400" />
+                    </div>
+                    <div>
+                      <p className="text-xs font-mono uppercase text-gray-400">Not Answered</p>
+                      <p className="text-xl font-black text-gray-200">{laptopUnansweredCount}</p>
+                    </div>
+                  </div>
+                  <span className="text-[11px] font-mono text-gray-400">
+                    of {filteredRegistrations.length}
+                  </span>
+                </div>
+              </div>
+            )}
 
             {loading ? (
               <motion.div
@@ -1055,8 +1181,10 @@ export default function ProfilePage() {
                       <thead>
                         <tr className="bg-[#0F1A24] border-b border-teal-500/20 text-xs font-mono uppercase text-gray-400">
                           <th className="py-3.5 px-4">Student</th>
+                          <th className="py-3.5 px-4">Mobile</th>
                           <th className="py-3.5 px-4">Academic Info</th>
                           <th className="py-3.5 px-4">Event</th>
+                          <th className="py-3.5 px-4">Laptop</th>
                           <th className="py-3.5 px-4">Payment</th>
                           <th className="py-3.5 px-4">Volunteer Referral Code</th>
                         </tr>
@@ -1070,6 +1198,19 @@ export default function ProfilePage() {
                                 <Mail className="w-3 h-3" />
                                 {r.userId?.email}
                               </p>
+                            </td>
+                            <td className="py-4 px-4 whitespace-nowrap">
+                              {r.phone || r.userId?.phone ? (
+                                <a
+                                  href={`tel:${r.phone || r.userId?.phone}`}
+                                  className="inline-flex items-center gap-1 text-emerald-300 hover:text-emerald-200 font-mono text-xs"
+                                >
+                                  <Phone className="w-3 h-3" />
+                                  {r.phone || r.userId?.phone}
+                                </a>
+                              ) : (
+                                <span className="text-gray-500 font-mono text-xs">—</span>
+                              )}
                             </td>
                             <td className="py-4 px-4">
                               <div className="flex flex-wrap gap-1.5">
@@ -1104,6 +1245,21 @@ export default function ProfilePage() {
                                   })}
                                 </span>
                               </div>
+                            </td>
+                            <td className="py-4 px-4 whitespace-nowrap">
+                              {r.hasLaptop === true ? (
+                                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 font-mono text-xs font-bold">
+                                  <Laptop className="w-3 h-3" />
+                                  Yes
+                                </span>
+                              ) : r.hasLaptop === false ? (
+                                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-500/15 border border-amber-500/40 text-amber-300 font-mono text-xs font-bold">
+                                  <Laptop className="w-3 h-3" />
+                                  No
+                                </span>
+                              ) : (
+                                <span className="text-gray-500 font-mono text-xs">—</span>
+                              )}
                             </td>
                             <td className="py-4 px-4">
                               <p className="text-gray-300 text-xs font-mono">
@@ -1204,6 +1360,28 @@ export default function ProfilePage() {
                               <p className="text-xs font-mono text-teal-300 mb-2">
                                 Volunteer Referral Code: <span className="font-bold tracking-wider">{r.referralCode}</span>
                               </p>
+                            )}
+                            {(r.phone || typeof r.hasLaptop === "boolean") && (
+                              <div className="flex flex-wrap items-center gap-2 mb-2">
+                                {r.phone && (
+                                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 font-mono text-[11px]">
+                                    <Phone className="w-3 h-3" />
+                                    +91 {r.phone}
+                                  </span>
+                                )}
+                                {typeof r.hasLaptop === "boolean" && (
+                                  <span
+                                    className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full font-mono text-[11px] font-semibold border ${
+                                      r.hasLaptop
+                                        ? "bg-emerald-500/15 border-emerald-500/30 text-emerald-300"
+                                        : "bg-amber-500/15 border-amber-500/30 text-amber-300"
+                                    }`}
+                                  >
+                                    <Laptop className="w-3 h-3" />
+                                    Bringing Laptop: {r.hasLaptop ? "Yes" : "No"}
+                                  </span>
+                                )}
+                              </div>
                             )}
                             {r.razorpayPaymentId && (
                               <div className="mt-2 mb-3 flex flex-col gap-1 text-[10px] font-mono text-gray-400 bg-teal-950/15 border border-teal-500/20 rounded-lg p-2.5 max-w-xs">
@@ -1468,7 +1646,7 @@ export default function ProfilePage() {
                 </div>
 
                 {attendanceType === "event" && !selectedEventId && (
-                  <p className="text-yellow-400 text-sm font-mono">⚠️ Pehle event select karo scanner start karne se pehle</p>
+                  <p className="text-yellow-400 text-sm font-mono">⚠️ Please select an event before starting the scanner.</p>
                 )}
               </div>
 
@@ -1855,7 +2033,7 @@ export default function ProfilePage() {
               </div>
             ) : (
               <div className="text-center py-8">
-                <p className="text-gray-500 font-mono text-sm">Abhi tak koi attendance record nahi hai.</p>
+                <p className="text-gray-500 font-mono text-sm">No attendance records yet.</p>
               </div>
             )}
           </motion.div>
@@ -1913,7 +2091,7 @@ export default function ProfilePage() {
 
               {/* Role */}
               <div>
-                <label className="block text-xs font-mono text-gray-400 mb-1">Role / Designation (Name ke neeche jo aayega)</label>
+                <label className="block text-xs font-mono text-gray-400 mb-1">Role / Designation (Displayed below the name)</label>
                 <input
                   type="text"
                   required
@@ -2097,6 +2275,30 @@ export default function ProfilePage() {
                   onChange={(e) => setProfileForm({ ...profileForm, email: e.target.value })}
                   className="w-full p-2.5 rounded bg-black/40 border border-gray-700 text-white focus:outline-none focus:border-teal-400 text-sm"
                 />
+              </div>
+
+              {/* Mobile Number */}
+              <div>
+                <label className="block text-xs font-mono text-gray-400 mb-1">Mobile Number (10 digits)</label>
+                <div className="flex items-center gap-2">
+                  <span className="px-2.5 py-2.5 rounded bg-black/40 border border-gray-700 text-gray-400 text-sm font-mono shrink-0">
+                    +91
+                  </span>
+                  <input
+                    type="tel"
+                    inputMode="numeric"
+                    maxLength={10}
+                    placeholder="9876543210"
+                    value={profileForm.phone}
+                    onChange={(e) =>
+                      setProfileForm({
+                        ...profileForm,
+                        phone: e.target.value.replace(/\D/g, "").slice(0, 10),
+                      })
+                    }
+                    className="w-full p-2.5 rounded bg-black/40 border border-gray-700 text-white focus:outline-none focus:border-teal-400 text-sm font-mono"
+                  />
+                </div>
               </div>
 
               {/* Roll Number */}

@@ -14,6 +14,7 @@ import {
   GraduationCap,
   BookOpen,
   Hash,
+  Phone,
   Sparkles,
   CheckCircle2,
   ArrowRight,
@@ -34,6 +35,7 @@ export default function AuthModal({ onClose, defaultIsLogin = true }) {
   const [formData, setFormData] = useState({
     name: "",
     email: "",
+    phone: "",
     rollno: "",
     branch: "",
     year: "",
@@ -216,8 +218,14 @@ export default function AuthModal({ onClose, defaultIsLogin = true }) {
       }
     } else {
       // Sign Up Validation
-      if (!formData.name || !formData.email || !formData.rollno || !formData.branch || !formData.year || !formData.password) {
-        toast.error("Please fill in all required fields");
+      const cleanPhone = String(formData.phone || "").replace(/\D/g, "").slice(-10);
+      if (!formData.name || !formData.email || !formData.phone || !formData.rollno || !formData.branch || !formData.year || !formData.password) {
+        toast.error("Please fill in all required fields including mobile number");
+        return;
+      }
+
+      if (!/^[6-9]\d{9}$/.test(cleanPhone)) {
+        toast.error("Please enter a valid 10-digit Indian mobile number");
         return;
       }
 
@@ -230,6 +238,7 @@ export default function AuthModal({ onClose, defaultIsLogin = true }) {
         const payload = {
           name: formData.name.trim(),
           email: formData.email.trim(),
+          phone: cleanPhone,
           rollno: formData.rollno.trim(),
           branch: formData.branch.trim(),
           year: Number(formData.year),
@@ -453,6 +462,34 @@ export default function AuthModal({ onClose, defaultIsLogin = true }) {
                   required
                   className="w-full p-2.5 rounded-xl bg-black/40 border border-gray-800 text-white text-sm focus:border-teal-400 focus:outline-none transition"
                 />
+              </div>
+
+              {/* Mobile Number */}
+              <div className="space-y-1">
+                <label className="text-xs font-mono text-gray-400 uppercase flex items-center gap-1.5">
+                  <Phone className="w-3.5 h-3.5 text-teal-400" /> Mobile Number
+                </label>
+                <div className="flex items-center rounded-xl bg-black/40 border border-gray-800 focus-within:border-teal-400 transition overflow-hidden">
+                  <span className="px-3 py-2.5 text-xs font-mono text-teal-400 bg-teal-500/10 border-r border-gray-800 select-none">
+                    +91
+                  </span>
+                  <input
+                    type="tel"
+                    inputMode="numeric"
+                    name="phone"
+                    maxLength={10}
+                    value={formData.phone}
+                    onChange={(e) =>
+                      setFormData((prev) => ({
+                        ...prev,
+                        phone: e.target.value.replace(/\D/g, "").slice(0, 10),
+                      }))
+                    }
+                    placeholder="9876543210"
+                    required
+                    className="w-full p-2.5 bg-transparent text-white text-sm font-mono tracking-wider focus:outline-none"
+                  />
+                </div>
               </div>
             </>
           )}

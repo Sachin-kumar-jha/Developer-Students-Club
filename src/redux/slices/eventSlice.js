@@ -8,6 +8,8 @@ const normalizeEvents = (payload) => {
   return [];
 };
 
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
 // Fetch all events
 export const fetchEvents = createAsyncThunk("events/fetchEvents", async (_, { rejectWithValue }) => {
   try {
@@ -18,17 +20,20 @@ export const fetchEvents = createAsyncThunk("events/fetchEvents", async (_, { re
   }
 });
 
-
 export const registerForEvent = createAsyncThunk(
   "events/registerForEvent",
   async (arg, { rejectWithValue }) => {
     try {
       const id = typeof arg === "string" ? arg : arg?.id;
       const referralCode = typeof arg === "object" ? arg?.referralCode || "" : "";
-      const response = await axios.post(`${import.meta.env.VITE_API_URL}/api/registration/register/${id}`,
-        { referralCode }, {
-        withCredentials: true,
-      });
+      const hasLaptop = typeof arg === "object" ? arg?.hasLaptop : undefined;
+      const phone = typeof arg === "object" ? arg?.phone || "" : "";
+
+      const response = await axios.post(
+        `${import.meta.env.VITE_API_URL}/api/registration/register/${id}`,
+        { referralCode, hasLaptop, phone },
+        { withCredentials: true }
+      );
       return response.data;
     } catch (error) {
       return rejectWithValue(
@@ -40,10 +45,12 @@ export const registerForEvent = createAsyncThunk(
 
 export const registerForPaidEvent = createAsyncThunk(
   "events/registerForPaidEvent",
-  async ({ id, paymentScreenshot }, { rejectWithValue }) => {
+  async ({ id, paymentScreenshot, hasLaptop, phone }, { rejectWithValue }) => {
     try {
       const formData = new FormData();
       formData.append("paymentScreenshot", paymentScreenshot);
+      if (typeof hasLaptop === "boolean") formData.append("hasLaptop", String(hasLaptop));
+      if (phone) formData.append("phone", phone);
 
       const response = await axios.post(
         `${import.meta.env.VITE_API_URL}/api/registration/register-paid/${id}`,
@@ -66,49 +73,92 @@ export const createRazorpayOrder = createAsyncThunk(
     try {
       const id = typeof arg === "string" ? arg : arg?.id;
       const referralCode = typeof arg === "object" ? arg?.referralCode || "" : "";
+      const hasLaptop = typeof arg === "object" ? arg?.hasLaptop : undefined;
+      const phone = typeof arg === "object" ? arg?.phone || "" : "";
+
       const response = await axios.post(
         `${import.meta.env.VITE_API_URL}/api/registration/create-order/${id}`,
-        { referralCode },
+        { referralCode, hasLaptop, phone },
         { withCredentials: true }
       );
-      return response.data; // contains order and razorpayKeyId
+      return response.data;
     } catch (error) {
       return rejectWithValue(
-        error.response?.data?.error || error.response?.data?.message || "Failed to initiate payment order"
+        error.response?.data?.error ||
+          error.response?.data?.message ||
+          "Failed to initiate payment order"
       );
     }
   }
 );
 
+/**
+ * Verifies a Razorpay payment with automatic retries on transient network/5xx errors
+ * (prevents dropped registrations during Render cold-starts or mobile signal switches).
+ */
 export const verifyRazorpayPayment = createAsyncThunk(
   "events/verifyRazorpayPayment",
-  async ({ id, razorpay_order_id, razorpay_payment_id, razorpay_signature, referralCode }, { rejectWithValue }) => {
-    try {
-      const response = await axios.post(
-        `${import.meta.env.VITE_API_URL}/api/registration/verify-payment/${id}`,
-        { razorpay_order_id, razorpay_payment_id, razorpay_signature, referralCode: referralCode || "" },
-        { withCredentials: true }
-      );
-      return response.data; // contains registration details and success message
-    } catch (error) {
-      return rejectWithValue(
-        error.response?.data?.message || "Payment verification failed"
-      );
+  async (
+    {
+      id,
+      razorpay_order_id,
+      razorpay_payment_id,
+      razorpay_signature,
+      referralCode,
+      hasLaptop,
+      phone,
+    },
+    { rejectWithValue }
+  ) => {
+    const maxAttempts = 3;
+    let lastError = null;
+
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        const response = await axios.post(
+          `${import.meta.env.VITE_API_URL}/api/registration/verify-payment/${id}`,
+          {
+            razorpay_order_id,
+            razorpay_payment_id,
+            razorpay_signature,
+            referralCode: referralCode || "",
+            hasLaptop,
+            phone: phone || "",
+          },
+          { withCredentials: true, timeout: 25000 }
+        );
+        return response.data;
+      } catch (error) {
+        lastError = error;
+        const status = error.response?.status;
+        const isTransient = !status || status >= 500 || status === 429;
+        if (isTransient && attempt < maxAttempts) {
+          await sleep(1200 * attempt);
+          continue;
+        }
+        break;
+      }
     }
+
+    return rejectWithValue(
+      lastError?.response?.data?.message ||
+        lastError?.response?.data?.error ||
+        lastError?.message ||
+        "Payment verification failed"
+    );
   }
 );
-
 
 const eventSlice = createSlice({
   name: "events",
   initialState: {
     events: [],
-    successMessage:null,
+    successMessage: null,
     loading: false,
     error: null,
   },
   reducers: {
-     clearMessages: (state) => {
+    clearMessages: (state) => {
       state.error = null;
       state.successMessage = null;
     },
