@@ -19,6 +19,7 @@ import EventMediaUpload from "./components/Event/EventMediaUpload";
 import { SuspenseLoader } from "./components/Skeleton/SuspenseLoader";
 import { ToastContainer } from "react-toastify";
 import AuthModal from "./components/AuthModal.jsx";
+import PhoneCaptureModal from "./components/PhoneCaptureModal.jsx";
 import ProtectedRoute from "./components/ProtectedRoute.jsx";
 import Preloader from "./components/Preloader.jsx";
 import { AnimatePresence, motion } from "framer-motion";
@@ -56,6 +57,7 @@ export default function App() {
       </AnimatePresence>
 
       {showAuthModal && <AuthModal onClose={() => { setShowAuthModal(false); navigate("/") }} />}
+      <PhoneCaptureModal isPreloading={isPreloading} />
 
       <motion.div
         initial={{ opacity: 0, scale: 0.98 }}
