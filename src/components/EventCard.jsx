@@ -11,7 +11,7 @@ import {
 import { fetchRegistrations } from "../redux/slices/registrationSlice.js";
 import { setUser } from "../redux/slices/authSlice.js";
 import axios from "axios";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import AuthModal from "../components/AuthModal.jsx";
 import {
   MessageCircle,
@@ -94,19 +94,95 @@ export default function EventCard({ event, index, isPast, isAdmin, onRefresh }) 
   const [pendingProof, setPendingProof] = useState(null);
   const [registrationSuccessModal, setRegistrationSuccessModal] = useState(null);
   const [copied, setCopied] = useState(false);
+  const checkingOrderRef = useRef(false);
 
-  // Restore any unverified Razorpay payment proof for this event (after reload/tab switch)
+  const checkOrderWithBackend = useCallback(
+    async (entry, targetEvent) => {
+      if (!entry?.razorpay_order_id || !user || checkingOrderRef.current) return false;
+      checkingOrderRef.current = true;
+      try {
+        const res = await axios.post(
+          `${import.meta.env.VITE_API_URL}/api/registration/check-order/${entry.razorpay_order_id}`,
+          {},
+          { withCredentials: true, timeout: 15000 }
+        );
+
+        if (res.data?.paid) {
+          clearPendingPayment(entry.id || event._id);
+          setPendingProof(null);
+          setPaymentEvent(null);
+          toast.success(res.data?.message || "Payment verified. Your registration is confirmed!");
+          const savedPhone = res.data?.phone || entry.phone || "";
+          if (savedPhone && !user.phone) {
+            dispatch(setUser({ ...user, phone: savedPhone }));
+          }
+          dispatch(fetchRegistrations({ userId: user.id || user._id, role: user.role }));
+          if (onRefresh) onRefresh();
+
+          setRegistrationSuccessModal({
+            title: res.data?.eventTitle || targetEvent?.title || event.title,
+            whatsappLink: res.data?.whatsappLink || targetEvent?.whatsappLink || event.whatsappLink || "",
+            referralCode: res.data?.registration?.referralCode || "",
+            orderId: entry.razorpay_order_id,
+            paymentId: res.data?.registration?.razorpayPaymentId || entry.razorpay_payment_id || "",
+            hasLaptop: res.data?.registration?.hasLaptop ?? entry.hasLaptop,
+            phone: savedPhone,
+          });
+          return true;
+        }
+        return false;
+      } catch {
+        return false;
+      } finally {
+        checkingOrderRef.current = false;
+      }
+    },
+    [dispatch, event._id, event.title, event.whatsappLink, onRefresh, user]
+  );
+
+  // Restore pending payment proof / silently auto-check unpaid orderId after reload or UPI app switch
   useEffect(() => {
     if (!event?._id || isRegistered) {
       if (isRegistered && event?._id) clearPendingPayment(event._id);
       setPendingProof(null);
       return;
     }
+
     const stored = readPendingPayments()[event._id];
-    if (stored && stored.razorpay_payment_id && stored.razorpay_order_id) {
+    if (!stored?.razorpay_order_id) return;
+
+    // Expire orderId-only entries older than 2 hours
+    const twoHoursMs = 2 * 60 * 60 * 1000;
+    if (!stored.razorpay_payment_id && stored.createdAt && Date.now() - stored.createdAt > twoHoursMs) {
+      clearPendingPayment(event._id);
+      return;
+    }
+
+    if (stored.razorpay_payment_id) {
       setPendingProof(stored);
     }
-  }, [event?._id, isRegistered]);
+
+    if (!user) return;
+
+    // Immediately check on mount and whenever student returns from GPay/PhonePe/Paytm
+    checkOrderWithBackend(stored, event);
+
+    const handleReturn = () => {
+      if (document.visibilityState === "visible") {
+        const latest = readPendingPayments()[event._id];
+        if (latest?.razorpay_order_id) {
+          checkOrderWithBackend(latest, event);
+        }
+      }
+    };
+
+    document.addEventListener("visibilitychange", handleReturn);
+    window.addEventListener("focus", handleReturn);
+    return () => {
+      document.removeEventListener("visibilitychange", handleReturn);
+      window.removeEventListener("focus", handleReturn);
+    };
+  }, [event, isRegistered, user, checkOrderWithBackend]);
 
   const resetModalInputs = () => {
     setReferralCode("");
@@ -309,6 +385,18 @@ export default function EventCard({ event, index, isPast, isAdmin, onRefresh }) 
 
     const { order, razorpayKeyId, referralCode: verifiedCode } = orderResult.payload;
 
+    // Save pending orderId BEFORE opening Razorpay so UPI app-switch / tab-kill still auto-recovers
+    const orderEntry = {
+      id: targetEvent._id,
+      eventTitle: targetEvent.title,
+      razorpay_order_id: order.id,
+      referralCode: verifiedCode || trimmedReferral,
+      hasLaptop: chosenLaptop,
+      phone: effectivePhone,
+      createdAt: Date.now(),
+    };
+    savePendingPayment(targetEvent._id, orderEntry);
+
     // 2. Configure Razorpay checkout (mobile UPI & desktop friendly)
     const options = {
       key: razorpayKeyId,
@@ -320,14 +408,10 @@ export default function EventCard({ event, index, isPast, isAdmin, onRefresh }) 
       order_id: order.id,
       handler: async function (response) {
         const proof = {
-          id: targetEvent._id,
-          eventTitle: targetEvent.title,
+          ...orderEntry,
           razorpay_order_id: response.razorpay_order_id,
           razorpay_payment_id: response.razorpay_payment_id,
           razorpay_signature: response.razorpay_signature,
-          referralCode: verifiedCode || trimmedReferral,
-          hasLaptop: chosenLaptop,
-          phone: effectivePhone,
         };
         // Persist immediately before network request so proof is never lost
         savePendingPayment(targetEvent._id, proof);
@@ -348,8 +432,18 @@ export default function EventCard({ event, index, isPast, isAdmin, onRefresh }) 
         color: "#14b8a6",
       },
       modal: {
-        ondismiss: function () {
-          toast.info("Payment window closed");
+        ondismiss: async function () {
+          // Student may have paid via UPI/QR and closed modal before handler fired — check server directly
+          const recovered = await checkOrderWithBackend(orderEntry, targetEvent);
+          if (!recovered) {
+            setTimeout(() => {
+              const latest = readPendingPayments()[targetEvent._id];
+              if (latest?.razorpay_order_id) {
+                checkOrderWithBackend(latest, targetEvent);
+              }
+            }, 3500);
+            toast.info("Payment window closed");
+          }
         },
       },
     };
@@ -502,7 +596,7 @@ export default function EventCard({ event, index, isPast, isAdmin, onRefresh }) 
         viewport={{ once: true }}
       >
         {/* Pending Verification Recovery Banner */}
-        {!isAdmin && !isRegistered && pendingProof && (
+        {!isAdmin && !isRegistered && pendingProof?.razorpay_payment_id && (
           <div className="mb-6 p-4 rounded-2xl bg-amber-500/10 border border-amber-400/40 text-left flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="flex items-start gap-2.5">
               <AlertTriangle className="w-5 h-5 text-amber-400 flex-shrink-0 mt-0.5" />
@@ -755,7 +849,7 @@ export default function EventCard({ event, index, isPast, isAdmin, onRefresh }) 
 
             <div className="mt-5 flex items-center justify-center gap-2 text-gray-500 text-[10px] font-mono">
               <span className="w-2 h-2 rounded-full bg-green-500 animate-pulse"></span>
-              <span>Powered by Razorpay · Auto-verified via Webhook</span>
+              <span>Secured by Razorpay · Auto-verified</span>
             </div>
           </div>
         </div>
